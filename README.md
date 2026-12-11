@@ -91,13 +91,56 @@ curl http://localhost:8081/actuator/health          # account-service + db
 curl http://localhost:8082/actuator/health          # transfer-service + db
 curl http://localhost:8080/actuator/health          # health шлюза
 curl http://localhost:8080/actuator/gateway/routes  # активные маршруты
-curl http://localhost:8080/api/accounts/1           # → account-service
-curl http://localhost:8080/api/transfers/1          # → transfer-service
+curl http://localhost:8080/api/accounts/{id}          # → account-service
+curl http://localhost:8080/api/transfers/{id}         # → transfer-service
 ```
 
 Маршруты описаны без `StripPrefix`, поэтому путь передаётся в сервис как есть:
 контроллеры в `account-service` должны отвечать на `/api/accounts/**`,
 в `transfer-service` — на `/api/transfers/**`.
+
+## API переводов (`transfer-service`)
+
+| Метод | Путь | Ответ |
+|---|---|---|
+| `POST` | `/api/transfers` | `201` — перевод создан, `200` — повтор идемпотентного запроса, `409` — тот же ключ с другим телом |
+| `GET` | `/api/transfers/{id}` | `200` — перевод, `404` — не найден |
+| `GET` | `/api/transfers?sourceAccountId={uuid}` | `200` — переводы по счёту-источнику (без фильтра — до 100 последних) |
+
+Тело запроса:
+
+```json
+{
+  "sourceAccountId": "11111111-1111-1111-1111-111111111111",
+  "targetAccountId": "22222222-2222-2222-2222-222222222222",
+  "amount": 150.00,
+  "currency": "RUB",
+  "description": "Оплата услуг"
+}
+```
+
+Идемпотентность — заголовок `Idempotency-Key` (до 64 символов; уникальность держит
+индекс `uq_transfers_idempotency_key`). Повтор с тем же ключом и тем же телом
+возвращает ранее созданный перевод с кодом `200` и не создаёт дубль; тот же ключ с
+другим телом — `409 Conflict`. Если заголовок не передан, ключ генерируется,
+то есть запрос не идемпотентен.
+
+```bash
+curl -X POST http://localhost:8080/api/transfers \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: demo-key-1' \
+  -d '{"sourceAccountId":"11111111-1111-1111-1111-111111111111",
+       "targetAccountId":"22222222-2222-2222-2222-222222222222",
+       "amount":150.00,"currency":"RUB","description":"Оплата услуг"}'
+
+curl http://localhost:8080/api/transfers/<id>
+```
+
+Валидация: `amount > 0` и не более двух знаков после запятой, `currency` — три
+заглавные буквы, счета-источник и счёт-получатель должны различаться. Ошибки
+возвращаются в едином формате `timestamp`, `status`, `error`, `message`, `path` и
+`details` (ошибки по полям). Новый перевод создаётся в статусе `PENDING`;
+списание и зачисление появятся вместе с API `account-service`.
 
 ## Конфигурация
 
@@ -127,6 +170,7 @@ bank-transfer-platform/
 ├── account-service/
 │   └── src/main/resources/db/migration/V1__init_schema.sql
 ├── transfer-service/
+│   ├── src/main/kotlin/com/bank/platform/transfer/   # api, service, domain, repository, exception
 │   └── src/main/resources/db/migration/V1__init_schema.sql
 └── api-gateway/
     └── src/main/resources/application.yml   # маршруты и actuator
@@ -186,8 +230,9 @@ java -jar api-gateway/build/libs/api-gateway-0.0.1-SNAPSHOT.jar
 
 ## Дальнейшие шаги
 
-- [ ] REST-контроллеры и DTO: `/api/accounts/**`, `/api/transfers/**`
-- [ ] Логика перевода: списание/зачисление, идемпотентность, обработка ошибок
+- [x] REST-контроллеры, DTO и идемпотентность: `/api/transfers/**`
+- [ ] REST-контроллеры и DTO: `/api/accounts/**`
+- [ ] Логика перевода: списание/зачисление через `account-service` (сага, компенсации)
 - [ ] Интеграционные тесты на Testcontainers
 - [ ] Dockerfile для сервисов и запуск всего стека через `docker-compose`
 - [ ] Service discovery и балансировка (`lb://account-service`) вместо статических URI

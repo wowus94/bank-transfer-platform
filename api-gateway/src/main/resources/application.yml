@@ -1,0 +1,32 @@
+server:
+  port: ${GATEWAY_PORT:8080}
+
+spring:
+  application:
+    name: api-gateway
+
+  cloud:
+    gateway:
+      server:
+        webflux:
+          routes:
+            - id: account-service
+              uri: ${ACCOUNT_SERVICE_URI:http://localhost:8081}
+              predicates:
+                - Path=/api/accounts/**
+            - id: transfer-service
+              uri: ${TRANSFER_SERVICE_URI:http://localhost:8082}
+              predicates:
+                - Path=/api/transfers/**
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,gateway
+  endpoint:
+    # в Spring Cloud Gateway 5.x actuator-эндпоинт gateway по умолчанию выключен (access = none)
+    gateway:
+      access: unrestricted
+    health:
+      show-details: always
